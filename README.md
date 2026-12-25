@@ -69,6 +69,8 @@ In Google Docs, use **Insert > Image > Upload from computer**.
 | `--page landscape` | Size for a landscape page. Default: `portrait`. |
 | `--title "..."` | Add a heading to the image. |
 | `--speed 1.5` | Playback speed. Default: `1`. |
+| `--panel` | Always show the [panel](#panel). |
+| `--no-panel` | Never show the panel. |
 | `--still` | Write only the PNG. |
 
 ## Examples
@@ -82,9 +84,15 @@ Sequence diagram with `alt`, `loop`, activations and a note, from [`mixed.md`](e
 
 <p align="center"><img src="docs/mixed-1.gif" width="480" alt="Animated sequence diagram with alt and loop blocks"></p>
 
-## Captions and state
+## Panel
 
-Sequence diagrams can show captions and state values below the diagram. These are written as Mermaid comments, which other renderers ignore. Each one applies to the message or note above it.
+An optional panel below the diagram shows the current step, the reason for it, and a table of state values.
+
+- By default, it appears only when a sequence diagram contains `%%` notes like the ones below.
+- `--panel` shows it for any diagram that has steps. Without notes, it lists only the current step.
+- `--no-panel` hides it, which leaves more room for large diagrams.
+
+Notes are written as Mermaid comments, which other renderers ignore. Each one applies to the message or note above it. They work in sequence diagrams only.
 
 ```
 App->>Pay: Charge card
@@ -96,8 +104,8 @@ Pay-->>App: Approved
 
 | Comment | Description |
 |---|---|
-| `%% why TEXT` | Show a caption during this step. |
-| `%% set NAME = VALUE` | Set a state value. |
+| `%% why TEXT` | Show a reason during this step. |
+| `%% set NAME = VALUE` | Set a state value. All values are listed from the start, with `-` until they are set. |
 | `%% takes N` | Multiply the step's duration by N. |
 
 ## Notes
@@ -115,6 +123,15 @@ Pay-->>App: Approved
 - Emoji are not supported. They come out blank or as a box.
 - Text uses Arimo, which has the same widths as Arial. Characters it lacks, such as Chinese or Arabic, need a system font. On minimal Linux installs, add the matching Noto fonts.
 - On Linux, labels that mix Arabic with another script may show boxes.
+
+## Development
+
+```bash
+npm install
+npm test
+```
+
+The tests use Node's built-in runner. If a change alters the output on purpose, regenerate the images in `docs/`, which the tests compare against the examples.
 
 ## Credits
 

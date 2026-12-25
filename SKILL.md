@@ -33,21 +33,25 @@ Inputs can be `.mmd` files, Markdown files (every ```` ```mermaid ```` block is 
 | `--page landscape` | For a landscape doc, or when a diagram is too wide for portrait. |
 | `--title "..."` | Heading inside the image. Usually leave it out, since a caption in the doc stays editable. |
 | `--speed 1.5` | Faster playback. |
+| `--panel` | Show the panel (current step, reason, state table) on any diagram that has steps. |
+| `--no-panel` | Hide the panel, which leaves more room for the diagram. |
 | `--still` | PNG only. |
 
 ## Get a good result
 
 1. If the diagram describes real code, read the code first and draw what it does.
-2. Run the script and read its report. It gives the smallest text size at full page width and warns below 7.5pt. Act on that warning, because Docs shrinks images to the page and nobody can zoom a GIF easily. In order of preference: shorten labels, use `flowchart TB` instead of `LR`, split into two diagrams, then `--page landscape`.
+2. Run the script and read its report. It gives the smallest text size at full page width and warns below 7.5pt. Act on that warning, because Docs shrinks images to the page and nobody can zoom a GIF easily. In order of preference: `--no-panel` if the panel isn't needed, shorten labels, use `flowchart TB` instead of `LR`, split into two diagrams, then `--page landscape`.
 3. Open the PNG and look at it before handing over, if you can view images. If `ffmpeg` happens to be installed, `ffmpeg -ss 5 -i x.gif -frames:v 1 mid.png` lets you check a middle frame of an unusual diagram too.
 4. Leave out emoji, because they come out blank or as a box.
 5. Aim for under 30 seconds. A reader can't pause a GIF.
 
 Arrows animate in the order they are written in a flowchart, state, ER or class diagram, so order the lines the way you'd tell the story. Types without arrows between nodes (pie, gantt and so on) get a simple wipe.
 
-## Captions and state (sequence diagrams)
+## Panel: step, reason and state
 
-These lines are ordinary Mermaid comments, so the source still works everywhere else. Each applies to the message or note above it:
+By default the panel appears only when a sequence diagram has the notes below. Add them when the point is how state changes, and leave them out otherwise, because the panel takes space from the diagram.
+
+The notes work in sequence diagrams only. They are ordinary Mermaid comments, so the source still works everywhere else. Each applies to the message or note above it:
 
 ```
 API->>DB: insert sync
@@ -56,7 +60,7 @@ API->>DB: insert sync
 %% takes 1.5
 ```
 
-`why` shows a caption under the diagram, `set` shows a state label, and `takes` slows that step. Use them when the point is how state changes; skip them otherwise.
+`why` gives the reason for the step, `set` updates a value in the state table, and `takes` slows that step.
 
 ## Putting it in the doc
 
