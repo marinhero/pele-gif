@@ -21,24 +21,75 @@ const THEME = { bg: '#ffffff', fg: '#202124', muted: '#5f6368', line: '#5f6368',
 const TINT = [['#e8f0fe', '#8ab4f8'], ['#e6f4ea', '#81c995'], ['#fef7e0', '#fdd663'], ['#fce8e6', '#f28b82'], ['#f3e8fd', '#c58af9'], ['#e4f7fb', '#78d9ec']];
 // Arimo has the same letter widths as Arial. It ships with the skill, so output is the same on every system.
 const fontFiles = ['400Regular/Arimo_400Regular.ttf', '700Bold/Arimo_700Bold.ttf'].map(f => need.resolve(`@expo-google-fonts/arimo/${f}`));
+// Characters that XML can't hold, such as terminal colour codes in pasted text.
+const clean = s => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '');
 const esc = s => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
-// Other scripts come from system fonts, picked by name: loading them all is slow, and macOS's
+// The characters a font file can draw. Reads only its cmap tables, because fonts for Chinese run to many megabytes.
+const drawable = new Map();
+function charsIn(file) {
+  if (drawable.has(file)) return drawable.get(file);
+  const has = new Set(); drawable.set(file, has); let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const read = (at, n) => { const b = Buffer.alloc(n); fs.readSync(fd, b, 0, n, at); return b; };
+    const head = read(0, 12), faces = head.toString('latin1', 0, 4) === 'ttcf' ? head.readUInt32BE(8) : 0, starts = [0];
+    if (faces) { const b = read(12, faces * 4); starts.length = 0; for (let i = 0; i < faces; i++) starts.push(b.readUInt32BE(i * 4)); }
+    const seen = new Set();
+    for (const start of starts) {
+      const count = read(start + 4, 2).readUInt16BE(0), dir = read(start + 12, count * 16);
+      for (let i = 0; i < count; i++) {
+        const at = dir.readUInt32BE(i * 16 + 8); if (dir.toString('latin1', i * 16, i * 16 + 4) !== 'cmap' || seen.has(at)) continue;
+        seen.add(at); readCmap(read(at, dir.readUInt32BE(i * 16 + 12)), has);
+      }
+    }
+  } catch { /* unreadable or not a font: it draws nothing */ } finally { if (fd !== undefined) fs.closeSync(fd); }
+  return has;
+}
+function readCmap(b, has) {
+  const u16 = o => b.readUInt16BE(o), u32 = o => b.readUInt32BE(o);
+  for (let i = 0; i < u16(2); i++) {
+    const platform = u16(4 + i * 8), t = u32(8 + i * 8); if (platform !== 0 && !(platform === 3 && u16(6 + i * 8) !== 0)) continue; // Unicode tables only
+    if (u16(t) === 12) for (let g = 0; g < u32(t + 12); g++) { const o = t + 16 + g * 12, first = u32(o), glyph = u32(o + 8); for (let c = first; c <= u32(o + 4); c++) if (glyph + c - first) has.add(c); }
+    else if (u16(t) === 4) {
+      const n = u16(t + 6), ends = t + 14, begins = ends + n + 2, deltas = begins + n, offsets = deltas + n;
+      for (let g = 0; g < n; g += 2) for (let c = u16(begins + g), shift = u16(offsets + g); c <= u16(ends + g) && c < 0xffff; c++) {
+        const o = offsets + g + shift + (c - u16(begins + g)) * 2, glyph = shift ? (o + 1 < b.length ? u16(o) : 0) : c + u16(deltas + g) & 0xffff; if (glyph) has.add(c);
+      }
+    }
+  }
+}
+const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
+// Characters in the text that the built-in font lacks. Invisible ones, such as joiners, don't count.
+export const uncovered = text => [...new Set(text)].filter(c => !/[\p{Cc} \p{Default_Ignorable_Code_Point}]/u.test(c) && !charsIn(fontFiles[0]).has(c.codePointAt(0)));
+
+// Those come from system fonts, picked by name: loading them all is slow, and macOS's
 // LastResort font would win the fallback and draw every letter as a box.
-const extraFonts = () => {
+let installed;
+const systemFonts = () => {
+  if (installed) return installed;
   const home = os.homedir(), dirs = ['/usr/share/fonts', '/usr/local/share/fonts', '/run/current-system/sw/share/X11/fonts', `${home}/.local/share/fonts`, `${home}/.fonts`, '/System/Library/Fonts', '/Library/Fonts', `${home}/Library/Fonts`, `${process.env.WINDIR || 'C:/Windows'}/Fonts`];
   const files = dirs.flatMap(d => { try { return fs.readdirSync(d, { recursive: true }).map(f => path.join(d, String(f))); } catch { return []; } }).filter(f => /\.(ttf|otf|ttc)$/i.test(f));
   const want = [/Arial Unicode|NotoSansCJK.*(Regular|VF)|NotoSansSC.*(Regular|VF)|DroidSansFallback|wqy|msyh\.|Hiragino Sans GB/i, /AppleSDGothic|malgun\.|NotoSansKR.*(Regular|VF)|Nanum.*Gothic\./i, /DejaVuSans\.|segoeui\.|NotoSans-?Regular|NotoSans\[/i, /Noto(Sans|Naskh)Arabic.*(Regular|VF|\[)|GeezaPro/i, /NotoSansHebrew.*(Regular|VF|\[)|ArialHB/i, /NotoSansDevanagari.*(Regular|VF|\[)|Kohinoor\.|Nirmala/i, /NotoSansThai.*(Regular|VF|\[)|Thonburi/i];
-  return want.map(w => files.find(f => w.test(path.basename(f)))).filter(Boolean);
+  const usual = want.map(w => files.find(f => w.test(path.basename(f)))).filter(Boolean);
+  return installed = { usual, noto: files.filter(f => /^Noto(?!.*(Emoji|Bold|Italic|Light|Thin|Black|Medium|Condensed))/i.test(path.basename(f)) && !usual.includes(f)) };
 };
-let extra;
-const raster = (svg, system) => new Resvg(svg, { background: '#ffffff', font: { fontFiles: system ? [...fontFiles, ...(extra ??= extraFonts())] : fontFiles, loadSystemFonts: false, defaultFontFamily: 'Arimo', sansSerifFamily: 'Arimo' } });
+// Only the fonts that are needed, and the characters that none of them can draw.
+function fontsFor(chars) {
+  const left = new Set(chars), files = [];
+  const take = f => { const has = charsIn(f), hits = [...left].filter(c => has.has(c.codePointAt(0))); if (hits.length) files.push(f); for (const c of hits) left.delete(c); };
+  if (left.size) systemFonts().usual.forEach(take);
+  if ([...left].some(c => !EMOJI.test(c))) systemFonts().noto.forEach(take);
+  return { files, left: [...left] };
+}
+const LETTERS = new Intl.Segmenter();
+const raster = (svg, extra) => new Resvg(svg, { background: '#ffffff', font: { fontFiles: [...fontFiles, ...extra], loadSystemFonts: false, defaultFontFamily: 'Arimo', sansSerifFamily: 'Arimo' } });
 
-// The rasteriser doesn't know CSS variables, so fill them in first.
+// The rasteriser doesn't know CSS variables, so fill them in first. Only inside tags: a label may talk about var(--x).
 export function flatten(svg) {
   const vars = Object.fromEntries(Object.entries(THEME).map(([k, v]) => [`--pele-${k}`, v]));
   const fill = s => { for (let i = 0; i < 12 && s.includes('var('); i++) s = s.replace(/var\(\s*(--[\w-]+)\s*(?:,((?:[^()]|\([^()]*\))*))?\)/g, (_, n, d) => vars[n] ?? d ?? ''); return s; };
   for (const m of (svg.match(/<svg[^>]*?style="([^"]*)"/)?.[1] || '').matchAll(/(--_\w+):((?:[^;()]|\((?:[^()]|\([^()]*\))*\))*)/g)) vars[m[1]] = fill(m[2]);
-  return fill(svg).replace(/style="rx:([\d.]+)(?:px)?;?"/g, 'rx="$1"');
+  return svg.replace(/<(?:"[^"]*"|'[^']*'|[^'">])*>/g, fill).replace(/style="rx:([\d.]+)(?:px)?;?"/g, 'rx="$1"');
 }
 
 // Bounding boxes, from the few shapes Pele draws. Groups only ever use translate().
@@ -57,33 +108,45 @@ function box(e) {
   return b;
 }
 const gap = (b, x, y) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - y, 0, y - b[3]));
+const toBorder = (b, x, y) => gap(b, x, y) || Math.min(x - b[0], b[2] - x, y - b[1], b[3] - y);
 
-// Notes that only this tool reads: %% why, %% set name = value, %% takes n (sequence diagrams).
+// Notes that only this tool reads: %% why, %% set name = value, %% takes n (sequence diagrams), and %% final.
+// Yields [kind, text, whether it belongs to the finished diagram]. Everything else is a 'line', and ';' ends one just as a new line does.
+function* statements(code) {
+  let final = false, prose = false;
+  for (const raw of code.replace(/^\s*---\n[\s\S]*?\n[ \t]*---[ \t]*\n/, '').split('\n')) {
+    const l = raw.trim(), x = l.match(/^%%\s*(final|why|set|takes)(?:\s+(.*))?$/);
+    if (prose || /^accDescr\s*\{/i.test(l)) { prose = !l.includes('}'); continue; }
+    if (x?.[1] === 'final') { final = true; yield ['final', x[2] || '', true]; }
+    else if (x) { if (x[2]) yield [x[1], x[2], final]; }
+    else if (l && !l.startsWith('%%')) { final = false; for (const part of l.replace(/#\w+;/g, ' ').split(';')) yield ['line', part.trim(), false]; } // #35; is a character
+  }
+}
+const pair = text => { const q = text.match(/^(.+?)\s*=\s*(.+)$/); return q ? [[q[1], q[2]]] : []; };
+// Lines whose text may hold an arrow and a colon without being a message.
+const KEYWORD = /^(participant|actor|create|destroy|loop|alt|else|opt|par|par_over|and|critical|option|break|rect|box|end|title|accTitle|accDescr|autonumber|activate|deactivate|(links?|properties|details)(?!\s+[-<(/\\]))(?=[\s:]|$)/i;
+const ARROW = /^[^:]*?(--?(>|[x)]|\|[\\/]|\\\\|\/\/)|(\/\||\\\||\/\/|\\\\)-)[^:]*:/;
+
 export function readNotes(code) {
-  const list = []; let final = false; // notes after %% final belong to the finished diagram
-  for (const raw of code.split('\n')) {
-    const l = raw.trim(); if (/^%%\s*final\b/.test(l)) { final = true; continue; } if (final && /^%%\s*(why|set|takes)\b/.test(l)) continue;
-    if (l && !l.startsWith('%%')) final = false;
-    const x = l.match(/^%%\s*(why|set|takes)\s+(.+)$/), e = list.at(-1);
-    if (x && e) {
-      e.used = true;
-      if (x[1] === 'why') e.why = x[2];
-      else if (x[1] === 'takes') e.takes = Math.min(Math.max(+x[2] || 1, 0.3), 10);
-      else { const q = x[2].match(/^(.+?)\s*=\s*(.+)$/); if (q) e.set.push([q[1], q[2]]); }
-    } else if (/^note\s/i.test(l) || (!l.startsWith('%%') && /^[^:]*?(<<)?--?(>>?|[x)])[^:]*:/.test(l))) list.push({ set: [] });
+  const list = [];
+  for (const [kind, text, final] of statements(code)) {
+    const e = list.at(-1);
+    if (kind === 'line') { if (/^note\s/i.test(text) || (!text.startsWith('%%') && !KEYWORD.test(text) && ARROW.test(text))) list.push({ set: [] }); }
+    else if (final || !e) continue;
+    else if (kind === 'why') e.why = text;
+    else if (kind === 'takes') e.takes = Math.min(Math.max(+text || 1, 0.3), 10);
+    else e.set.push(...pair(text));
   }
   return list;
 }
 
 // What the finished diagram says, in any diagram with steps: %% final HEADING, then optional why and set lines.
 export function readFinal(code) {
-  let out = null, open = false;
-  for (const raw of code.split('\n')) {
-    const l = raw.trim(), f = l.match(/^%%\s*final\b\s*(.*)$/), x = l.match(/^%%\s*(why|set)\s+(.+)$/);
-    if (f) { out = { title: f[1] || 'Final state', set: [] }; open = true; }
-    else if (l && !l.startsWith('%%')) open = false;
-    else if (open && x?.[1] === 'why') out.why = x[2];
-    else if (open && x) { const q = x[2].match(/^(.+?)\s*=\s*(.+)$/); if (q) out.set.push([q[1], q[2]]); }
+  let out = null;
+  for (const [kind, text, final] of statements(code)) {
+    if (kind === 'final') out = { title: text || 'Final state', set: [] };
+    else if (final && kind === 'why') out.why = text;
+    else if (final && kind === 'set') out.set.push(...pair(text));
   }
   return out;
 }
@@ -98,6 +161,7 @@ function layout(code, page) {
 
 // panel: true, false, or undefined to show it only when the source has %% notes.
 export function scene(code, { page = PAGES.portrait, title: heading = '', panel: wanted } = {}) {
+  code = clean(code); heading = clean(heading);
   const r = layout(code, page), warn = [];
   const doc = new DOMParser().parseFromString(flatten(r.svg), 'image/svg+xml'), root = doc.documentElement;
   const all = (s, e = root) => [...e.querySelectorAll(s)], set = (e, a) => { for (const k in a) a[k] === null ? e.removeAttribute(k) : e.setAttribute(k, a[k]); };
@@ -109,10 +173,13 @@ export function scene(code, { page = PAGES.portrait, title: heading = '', panel:
   // Names for the panel: "Database to API: no".
   const say = e => (e ? [...(e.querySelectorAll('tspan').length ? e.querySelectorAll('tspan') : [e])].map(q => q.textContent.trim()).filter(Boolean).join(' ') : '');
   const label = g => (labels.get(g.getAttribute('data-id')) || []).map(l => all('text', l).map(say).join(' ')).join(' ');
-  const called = n => { const c = n.getAttribute('class') || ''; return /state-start/.test(c) ? 'Start' : /state-end/.test(c) ? 'End' : say(n.querySelector('.pele-label, .pele-cluster-label')) || n.getAttribute('data-id') || ''; };
+  // A group's title is a separate element when an arrow crosses it.
+  const titles = new Map(all('.pele-cluster-title').map(t => [t.getAttribute('data-id'), t])), titleOf = n => (groups.includes(n) && titles.get(n.getAttribute('data-id'))) || null;
+  const called = n => { const c = n.getAttribute('class') || ''; return /state-start/.test(c) ? 'Start' : /state-end/.test(c) ? 'End' : say(n.querySelector('.pele-label, .pele-cluster-label') || titleOf(n)?.querySelector('.pele-cluster-label')) || n.getAttribute('data-id') || ''; };
   const title = (a, b, l) => `${a === b ? a : `${a} to ${b}`}${l ? `: ${l}` : ''}`;
+  const noted = [...statements(code)].some(([kind, , final]) => !final && /^(why|set|takes)$/.test(kind));
   let mode = 'wipe';
-  if (r.type === 'sequence' && edges.length) {
+  if (r.type === 'sequence' && (edges.length || all('.pele-note').length)) {
     mode = 'sequence';
     const ids = [...new Set(all('.pele-lifeline').map(e => e.getAttribute('data-id')))];
     // One soft colour per participant, so a reader can follow who is talking.
@@ -124,7 +191,7 @@ export function scene(code, { page = PAGES.portrait, title: heading = '', panel:
     const order = e => +(e.getAttribute('data-id') || '').replace(/\D/g, ''), main = [...edges, ...all('.pele-note')].sort((a, b) => order(a) - order(b)), notes = readNotes(code);
     const lanes = all('.pele-lifeline').map(l => ({ x: +l.getAttribute('d').match(/M\s*(-?[\d.]+)/)[1], id: l.getAttribute('data-id') }));
     const names = new Map(all('.pele-actor').map(n => [n.getAttribute('data-id'), called(n)])), lane = x => names.get(lanes.reduce((a, b) => Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a).id);
-    const match = notes.length === main.length; if (!match && notes.some(n => n.used)) warn.push('could not line up the %% why/set/takes comments with the messages, so they were left out.');
+    const match = notes.length === main.length; if (!match && noted) warn.push('could not line up the %% why/set/takes comments with the messages, so they were left out.');
     const extra = [...all('.pele-frame'), ...all('.pele-activation'), ...all('.pele-rects > *')].map(e => ({ e, y: box(e)[1] }));
     main.forEach((g, i) => {
       const e = g.getAttribute('class').includes('pele-edge') ? edge(g) : {}, bottom = box(g)[3];
@@ -136,8 +203,10 @@ export function scene(code, { page = PAGES.portrait, title: heading = '', panel:
   } else if (edges.length && nodes.length) {
     mode = 'graph';
     const boxes = new Map([...nodes, ...groups].map(n => [n, box(n)])), seen = new Set();
-    const near = (x, y) => [...boxes].map(([n, b]) => [n, gap(b, x, y) + (groups.includes(n) ? 2 : 0) + (groups.includes(n) && gap(b, x, y) === 0 ? 1e3 : 0)]).sort((a, b) => a[1] - b[1])[0][0];
-    const show = n => { if (seen.has(n)) return []; seen.add(n); const b = boxes.get(n); return [n, ...groups.filter(c => { const q = boxes.get(c); return !seen.has(c) && b[0] >= q[0] - 1 && b[1] >= q[1] - 1 && b[2] <= q[2] + 1 && b[3] <= q[3] + 1 && seen.add(c); })]; };
+    // An arrow ends at a group's border, or at a box inside it.
+    const near = (x, y) => [...boxes].map(([n, b]) => [n, groups.includes(n) ? toBorder(b, x, y) + 2 : gap(b, x, y)]).sort((a, b) => a[1] - b[1])[0][0];
+    const withTitles = list => list.flatMap(n => titleOf(n) ? [n, titleOf(n)] : [n]);
+    const show = n => { if (seen.has(n)) return []; seen.add(n); const b = boxes.get(n); return withTitles([n, ...groups.filter(c => { const q = boxes.get(c); return !seen.has(c) && b[0] >= q[0] - 1 && b[1] >= q[1] - 1 && b[2] <= q[2] + 1 && b[3] <= q[3] + 1 && seen.add(c); })]); };
     // Follow edges in the order they were written, because that is the author's own telling.
     for (const g of edges) {
       const e = edge(g); if (!e.line) continue;
@@ -145,24 +214,45 @@ export function scene(code, { page = PAGES.portrait, title: heading = '', panel:
       const first = show(from); if (first.length) steps.push({ els: first, node: from, takes: 0.6, title: called(from) });
       steps.push({ els: [g, ...(labels.get(g.getAttribute('data-id')) || [])], ...e, late: show(to), node: to, title: title(called(from), called(to), label(g)) });
     }
-    const rest = [...nodes, ...groups].filter(n => !seen.has(n)); if (rest.length) steps.push({ els: rest, takes: 0.6, title: rest.map(called).join(', ') });
+    const rest = [...nodes, ...groups].filter(n => !seen.has(n)); if (rest.length) steps.push({ els: withTitles(rest), takes: 0.6, title: rest.map(called).join(', ') });
   }
-  if (!steps.length) for (let i = 0; i < 24; i++) steps.push({ els: [], takes: 0.15 });
+  if (!steps.length) for (let i = 0; i < 24; i++) steps.push({ els: [] });
+  if (noted && mode !== 'sequence') warn.push('%% why, set and takes work in sequence diagrams only, so they were left out.');
 
-  const system = /[^\u0000-\u052F\u1E00-\u1FFF\u2000-\u22FF]/.test(code + heading); // other scripts come from system fonts
-  if (system && !(extra ??= extraFonts()).length) warn.push('this diagram uses characters outside the built-in font, and no system font for them was found. Install Noto fonts (for example Noto Sans CJK).');
-  if (/\p{Extended_Pictographic}/u.test(code + heading)) warn.push('emoji cannot be drawn, so they come out blank or as a box. Use words instead.');
-  const widths = new Map(), width = (t, size, bold) => { const k = `${size}${bold}${t}`; if (!widths.has(k)) widths.set(k, raster(`<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="60"><text x="0" y="40" font-family="Arimo" font-size="${size}"${bold ? ' font-weight="700"' : ''}>${esc(t)}</text></svg>`, system).innerBBox()?.width || 0); return widths.get(k); };
-  const wrap = (t, size, max, lines, bold) => { const out = ['']; for (const w of t.split(/\s+/)) { const next = out.at(-1) ? `${out.at(-1)} ${w}` : w; if (width(next, size, bold) <= max || !out.at(-1)) out[out.length - 1] = next; else out.push(w); } if (out.length > lines) { out.length = lines; out[lines - 1] += '…'; } return out; };
   const text = (t, x, y, size, color, more = '') => `<text x="${x}" y="${y}" font-family="Arimo" font-size="${size}" fill="${color}" ${more}>${esc(t)}</text>`;
 
   // The panel: current step and reason on the left, every state value on the right.
   const final = readFinal(code), said = final ? [...steps, final] : steps;
   const panel = mode !== 'wipe' && wanted !== false && (wanted || !!final || steps.some(s => s.why || s.set?.length));
   if ((wanted || final) && mode === 'wipe') warn.push('this diagram type has no steps, so it has no panel. --panel and %% final have no effect.');
+
+  const words = [heading, ...all('text').map(t => t.textContent), ...(panel ? said.flatMap(s => [s.title, s.why || '', ...(s.set || []).flat()]) : [])].join('');
+  const { files: extra, left } = fontsFor(uncovered(words)), boxed = left.filter(c => !EMOJI.test(c) && c.trim());
+  if (boxed.length) warn.push(`no font was found for these characters, so they come out as boxes: ${boxed.slice(0, 10).join(' ')}${boxed.length > 10 ? ' and more' : ''}. Install Noto fonts that have them (for example Noto Sans CJK), or use words instead.`);
+  if (left.some(c => EMOJI.test(c))) warn.push('emoji cannot be drawn, so they come out blank or as a box. Use words instead.');
+  const widths = new Map(), width = (t, size, bold) => { const k = `${size}${bold}${t}`; if (!widths.has(k)) widths.set(k, raster(`<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="60"><text x="0" y="40" font-family="Arimo" font-size="${size}"${bold ? ' font-weight="700"' : ''}>${esc(t)}</text></svg>`, extra).innerBBox()?.width || 0); return widths.get(k); };
+  // Cuts t after as many letters as fit, with `end` added. A letter can be several code points.
+  const cutAt = (t, size, max, bold, end = '') => { const letters = [...LETTERS.segment(t)].map(s => s.segment); let lo = 0, hi = letters.length; while (lo < hi) { const mid = lo + hi + 1 >> 1; if (width(letters.slice(0, mid).join('') + end, size, bold) <= max) lo = mid; else hi = mid - 1; } return letters.slice(0, lo).join(''); };
+  const clip = (t, size, max, bold) => (width(t, size, bold) <= max + .5 ? t : `${cutAt(t, size, max, bold, '…').trimEnd()}…`);
+  const wrap = (t, size, max, lines, bold) => {
+    const out = [''];
+    for (let w of t.split(/\s+/)) {
+      const next = out.at(-1) ? `${out.at(-1)} ${w}` : w;
+      if (width(next, size, bold) <= max) { out[out.length - 1] = next; continue; }
+      if (width(w, size, bold) <= max) { out.push(w); continue; }
+      // Longer than a line, such as a URL or Chinese text: fill this line, then carry on.
+      for (w = next; out.length <= lines && width(w, size, bold) > max; out.push('')) { const part = cutAt(w, size, max, bold) || w.slice(0, 1); out[out.length - 1] = part; w = w.slice(part.length).trimStart(); }
+      out[out.length - 1] = w;
+      if (out.length > lines) break;
+    }
+    if (out.length > lines) { out.length = lines; out[lines - 1] = clip(`${out[lines - 1]}…`, size, max, bold); }
+    return out;
+  };
   const W = page.w, head = heading ? wrap(heading, 18, W - 2 * PAD, 2, true) : [];
   const top = PAD + (head.length ? head.length * 23 + 8 : 0), states = new Map(); said.forEach(s => s.set?.forEach(([n, v]) => states.set(n, [...(states.get(n) || []), v])));
-  const clip = (t, size, max, bold) => { if (width(t, size, bold) <= max + .5) return t; while (t && width(`${t}…`, size, bold) > max) t = t.slice(0, -1); return `${t.trimEnd()}…`; };
+  // A long table must not push the diagram off the page: it keeps its full size, or two fifths of the page if it is larger.
+  const least = Math.min(r.height * Math.min(1.2, (W - 2 * PAD) / r.width), page.h * .4), fits = Math.max(1, Math.floor((page.h - top - PAD - 24 - least) / 21));
+  if (panel && states.size > fits) { warn.push(`only the first ${fits} of ${states.size} state values fit below the diagram. Use fewer %% set names${page.h < PAGES.portrait.h ? ', or --page portrait' : ''}.`); for (const n of [...states.keys()].slice(fits)) states.delete(n); }
   const cols = [Math.min(W * .22, Math.max(0, ...[...states.keys()].map(n => width(n, 14)))), Math.min(W * .22, Math.max(0, ...[...states.values()].flat().map(v => width(v, 14, true))))];
   const table = states.size ? cols[0] + 16 + cols[1] : 0, tx = W - PAD - table, room = W - 2 * PAD - (table ? table + 28 : 0);
   if (panel) for (const s of said) { s.head = wrap(s.title || '', 16, room, 2, true); s.body = s.why ? wrap(s.why, 14.5, room, 3) : []; }
@@ -177,7 +267,7 @@ export function scene(code, { page = PAGES.portrait, title: heading = '', panel:
 
   // step === steps.length means finished: everything drawn, nothing highlighted.
   function svg(step, p) {
-    p = ease(p); let over = '';
+    if (mode !== 'wipe') p = ease(p); let over = '';
     trail.path.remove(); trail.dot.remove(); if (ring) { set(ring.e, ring.was); ring = null; }
     if (mode === 'wipe') { const f = Math.min(1, (step + p) / steps.length); if (f < 1) over = r.width > r.height ? `<rect x="${r.width * f}" y="-1" width="${r.width}" height="${r.height + 2}" fill="#ffffff"/>` : `<rect x="-1" y="${r.height * f}" width="${r.width + 2}" height="${r.height}" fill="#ffffff"/>`; }
     steps.forEach((s, i) => {
@@ -206,7 +296,7 @@ export function scene(code, { page = PAGES.portrait, title: heading = '', panel:
     return `${open}${root.innerHTML}${over}</g>${strip}</svg>`;
   }
   const sizes = all('text').map(t => { for (let e = t; e?.getAttribute; e = e.parentNode) if (e.getAttribute('font-size')) return parseFloat(e.getAttribute('font-size')); return 16; });
-  const draw = (step, p) => raster(svg(step, p), system).render();
+  const draw = (step, p) => raster(svg(step, p), extra).render();
   return { svg, draw, steps, mode, panel, final, states: [...states.keys()], type: r.mermaidType, warn, w: W * SCALE, h: H * SCALE, minPt: Math.min(16, ...sizes) * k * 0.75 };
 }
 
@@ -232,17 +322,35 @@ export async function encodeGif(s, speed = 1, { plays = 1, pause = s.final && s.
   };
   // The finished diagram comes first: anything that keeps only one frame (print, PDF) still shows all of it.
   await add(end, 1, 1.5);
-  for (const [i, q] of s.steps.entries()) {
-    const wipe = s.mode === 'wipe', k = wipe ? 1 : Math.max(4, Math.round(9 * (q.takes || 1) / speed));
-    for (let j = 1; j <= k; j++) await add(i, j / k, j < k || wipe ? 0.08 : (q.why ? 1.1 : 0.45) / speed);
+  if (s.mode === 'wipe') for (let j = 1, k = Math.max(4, Math.round(end / speed)); j <= k; j++) { const at = end * j / k, i = Math.ceil(at) - 1; await add(i, at - i, 0.08); }
+  else for (const [i, q] of s.steps.entries()) {
+    const k = Math.max(4, Math.round(9 * (q.takes || 1) / speed));
+    for (let j = 1; j <= k; j++) await add(i, j / k, j < k ? 0.08 : (q.why ? 1.1 : 0.45) / speed);
   }
   await add(end, 1, pause); gif.finish();
   return { bytes: gif.bytes(), n, total, pause };
 }
 
-// One diagram per file, or every ```mermaid block when the text is Markdown.
+// What Google Docs accepts: 50 MB and 25 megapixels.
+export const tooBig = (bytes, w, h) => bytes >= 50e6 || w * h >= 25e6;
+
+// One diagram per file, or every mermaid block when the text is Markdown. Fences follow CommonMark: three or more
+// backticks or tildes, closed by at least as many, and possibly inside a list or a quote.
+const FENCE = /^((?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*)[ \t]*(`{3,}(?=[^`]*$)|~{3,})[ \t]*(.*)$/, isMermaid = info => /^mermaid(?![\w-])/i.test(info);
 export function extract(text, file = '') {
-  text = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-  if (!/\.(md|markdown)$/i.test(file) && !/^\s*```mermaid/m.test(text)) return [text];
-  return [...text.matchAll(/^[ \t]*```mermaid[^\n]*\n([\s\S]*?)^[ \t]*```/gm)].map(m => m[1]);
+  text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = text.split('\n'), found = []; if (lines.at(-1) === '') lines.pop();
+  if (!/\.(md|markdown)$/i.test(file) && !lines.some(l => isMermaid(l.match(FENCE)?.[3] ?? ''))) return [text];
+  let open = null;
+  const close = () => { if (open?.mermaid) found.push(open.body.map(l => `${l}\n`).join('')); open = null; };
+  for (const line of lines) {
+    if (open) {
+      const quote = line.match(new RegExp(`^(?:[ \\t]*>){${open.depth}} ?`)), l = open.depth ? line.slice(quote?.[0].length) : line;
+      if (quote) { if (new RegExp(`^[ \\t]*${open.mark[0]}{${open.mark.length},}[ \\t]*$`).test(l)) close(); else open.body.push(l); continue; }
+      close(); // the quote ended, and the block with it
+    }
+    const m = line.match(FENCE); if (m) open = { depth: m[1].split('>').length - 1, mark: m[2], mermaid: isMermaid(m[3]), body: [] };
+  }
+  close(); // a block that is never closed runs to the end
+  return found;
 }
