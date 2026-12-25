@@ -1,15 +1,24 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process'; import { createRequire } from 'node:module';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 import { encodeGif, extract, scene } from '../scripts/core.mjs';
 import { difference, readGif } from './gif.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), at = (...p) => path.join(root, ...p), read = (...p) => fs.readFileSync(at(...p), 'utf8');
 let dir; before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pele-gif-test-')); }); after(() => fs.rmSync(dir, { recursive: true, force: true }));
-const run = (args, input) => { const r = spawnSync(process.execPath, [at('scripts/render.mjs'), ...args], { input, encoding: 'utf8', cwd: dir }); return { ...r, all: r.stdout + r.stderr }; };
+const run = (args, input, env) => { const r = spawnSync(process.execPath, [at('scripts/render.mjs'), ...args], { input, encoding: 'utf8', cwd: dir, env: { ...process.env, ...env } }); return { ...r, all: r.stdout + r.stderr }; };
 const put = (name, text) => { const f = path.join(dir, name); fs.writeFileSync(f, text); return f; };
 const out = name => path.join(dir, name), list = d => fs.readdirSync(out(d)).sort();
+
+// The built-in font under another name, with one more character that looks like its first real letter.
+function fontWith(char) {
+  const b = Buffer.from(fs.readFileSync(createRequire(import.meta.url).resolve('@expo-google-fonts/arimo/400Regular/Arimo_400Regular.ttf'))), cmap = Buffer.alloc(40);
+  cmap.writeUInt16BE(1, 2); cmap.writeUInt16BE(3, 4); cmap.writeUInt16BE(10, 6); cmap.writeUInt32BE(12, 8); // one table, for Unicode
+  cmap.writeUInt16BE(12, 12); cmap.writeUInt32BE(28, 16); cmap.writeUInt32BE(1, 24); cmap.writeUInt32BE(char, 28); cmap.writeUInt32BE(char, 32); cmap.writeUInt32BE(40, 36);
+  for (let i = 0; i < b.readUInt16BE(4); i++) if (b.toString('latin1', 12 + i * 16, 16 + i * 16) === 'cmap') { b.writeUInt32BE(b.length, 20 + i * 16); b.writeUInt32BE(cmap.length, 24 + i * 16); }
+  return Buffer.concat([b, cmap]);
+}
 
 describe('GIF', () => {
   let s, g, gif;
@@ -28,6 +37,11 @@ describe('GIF', () => {
   for (const [plays, stored] of [[0, 0], [1, null], [2, 1], [5, 4]]) test(`plays ${plays || 'for ever'} is stored correctly`, async () => { const q = scene('flowchart LR\nA-->B'), r = readGif(Buffer.from((await encodeGif(q, 1, { plays })).bytes)); assert.equal(r.loop, stored); assert.ok(difference(r.frames.at(-1).pixels, q.draw(q.steps.length, 1).pixels, 3, 4) < .001); });
   test('pause sets the last delay and nothing else', async () => { const q = scene('flowchart LR\nA-->B'), d = async pause => readGif(Buffer.from((await encodeGif(q, 1, { pause })).bytes)).frames.map(f => f.delay), a = await d(2), b = await d(30); assert.equal(b.at(-1), 30000); assert.deepEqual(a.slice(0, -1), b.slice(0, -1)); });
   test('a final note gives readers longer by default', async () => { const last = async (c, opt) => readGif(Buffer.from((await encodeGif(scene(c), 1, opt)).bytes)).frames.at(-1).delay, c = 'flowchart LR\nA-->B\n'; assert.equal(await last(c), 2000); assert.equal(await last(c + '%% final Done'), 4000); assert.equal(await last(c + '%% final Done', { pause: 1 }), 1000); });
+  test('speed changes a wipe too, and it still ends on the finished diagram', async () => {
+    const q = scene('pie\n"a" : 1\n"b" : 2'), [slow, normal, fast] = [await encodeGif(q, .5), await encodeGif(q), await encodeGif(q, 4)]; assert.ok(slow.total > normal.total && normal.total > fast.total);
+    for (const g of [slow, fast]) { const r = readGif(Buffer.from(g.bytes)), done = q.draw(q.steps.length, 1).pixels; assert.ok(difference(r.frames.at(-2).pixels, done, 3, 4) < .001); }
+  });
+  test('colours stay close when there are more of them than a GIF can hold', async () => { const q = scene('sequenceDiagram\nA->>B: hi\nB->>C: yo\nC->>D: x\nD->>E: y\nE->>F: z'), r = readGif(Buffer.from((await encodeGif(q, 4)).bytes)); assert.ok(difference(r.frames[0].pixels, q.draw(q.steps.length, 1).pixels, 3, 4, 8) < .0003); });
   test('a higher speed uses fewer frames for movement', async () => { const s = scene('sequenceDiagram\nA->>B: hi'); assert.ok((await encodeGif(s, 2)).n < (await encodeGif(s, 1)).n); });
   test('the same source always gives the same file', async () => { const code = 'flowchart LR\nA-->B', [a, b] = [await encodeGif(scene(code)), await encodeGif(scene(code))]; assert.ok(Buffer.from(a.bytes).equals(Buffer.from(b.bytes))); });
 });
@@ -46,7 +60,18 @@ describe('command line', () => {
   test('one bad diagram does not stop the others', () => { const r = run([put('bad.mmd', 'flowchart LR\n A --> \n'), 'missing.mmd', put('ok.mmd', 'flowchart LR\nA-->B'), '--still', '-o', 'six']); assert.equal(r.status, 1); assert.match(r.stderr, /bad: .*line 2/i); assert.match(r.stderr, /missing\.mmd: file not found/); assert.ok(!/at .*\.mjs:\d+/.test(r.stderr)); assert.deepEqual(list('six'), ['ok.png']); });
   test('a missing file alone is an error, and creates no folder', () => { const r = run(['missing.mmd', '-o', 'none']); assert.equal(r.status, 1); assert.ok(!fs.existsSync(out('none'))); });
   test('Markdown without diagrams is an error', () => { const r = run([put('none.md', '# hi')]); assert.equal(r.status, 1); assert.match(r.stderr, /no mermaid blocks/); });
-  for (const args of [[], ['x.mmd', '--page', 'a4'], ['x.mmd', '--page', 'constructor'], ['x.mmd', '--speed', '0'], ['x.mmd', '--speed', 'fast'], ['x.mmd', '--plays', '1.5'], ['x.mmd', '--plays=-1'], ['x.mmd', '--plays', ''], ['x.mmd', '--pause', '0'], ['x.mmd', '--pause', '9999'], ['x.mmd', '--nope'], ['x.mmd', '--panel', '--no-panel']]) test(`rejects: ${args.join(' ') || 'no arguments'}`, () => { const r = run(args); assert.equal(r.status, 2, r.all); assert.ok(!/at .*:\d+:\d+/.test(r.stderr)); });
+  for (const args of [[], ['x.mmd', '--page', 'a4'], ['x.mmd', '--page', 'constructor'], ['x.mmd', '--speed', '0'], ['x.mmd', '--speed', 'fast'], ['x.mmd', '--speed', '0.001'], ['x.mmd', '--speed', '21'], ['x.mmd', '--plays', '1.5'], ['x.mmd', '--plays=-1'], ['x.mmd', '--plays', ''], ['x.mmd', '--pause', '0'], ['x.mmd', '--pause', '9999'], ['x.mmd', '--nope'], ['x.mmd', '--panel', '--no-panel']]) test(`rejects: ${args.join(' ') || 'no arguments'}`, () => { const r = run(args); assert.equal(r.status, 2, r.all); assert.ok(!/at .*:\d+:\d+/.test(r.stderr)); });
+  for (const o of ['file', 'file/sub']) test(`-o ${o} is a clear error when a file is in the way`, () => { put('file', ''); const r = run([put('o.mmd', 'flowchart LR\nA-->B'), '--still', '-o', o]); assert.equal(r.status, 1); assert.match(r.stderr, /cannot create this folder/); assert.ok(!/at .*:\d+:\d+/.test(r.stderr)); });
+  test('a file with only an extension still writes inside the output folder', () => { run([put('.mmd', 'flowchart LR\nA-->B'), '--still', '-o', 'dot']); assert.deepEqual(list('dot'), ['diagram.png']); assert.ok(!fs.existsSync(out('dot.png'))); });
+  test('names that differ only in capitals get separate files, as macOS and Windows need', () => { for (const d of ['c1', 'c2']) fs.mkdirSync(out(d), { recursive: true }); run([put('c1/x.mmd', 'flowchart LR\nA-->B'), put('c2/X.mmd', 'flowchart LR\nA-->B'), '--still', '-o', 'case']); assert.deepEqual(list('case').map(f => f.toLowerCase()), ['x-2.png', 'x.png']); });
+  test('warns about a long GIF', () => assert.match(run(['-', '-o', 'long', '--speed', '0.1'], `sequenceDiagram\n${'A->>B: x\n%% why y\n%% takes 0.3\n'.repeat(4)}`).stdout, /WARN: long loop/));
+  test('finds a system font by the characters it has', () => {
+    const code = 'flowchart LR\nA[x \u0378]-->B', home = out('home'), env = { HOME: home, USERPROFILE: home }; fs.mkdirSync(path.join(home, '.fonts'), { recursive: true });
+    assert.match(run(['-', '--still', '-o', 'nofont'], code, env).stdout, /come out as boxes: \u0378/);
+    fs.writeFileSync(path.join(home, '.fonts', 'NotoSansTest-Regular.ttf'), fontWith(0x378)); fs.writeFileSync(path.join(home, '.fonts', 'NotoSansBroken-Regular.ttf'), 'not a font');
+    const r = run(['-', '--still', '-o', 'font'], code, env); assert.equal(r.status, 0, r.all); assert.ok(!/WARN/.test(r.stdout), r.stdout);
+    assert.ok(!fs.readFileSync(out('font/diagram.png')).equals(fs.readFileSync(out('nofont/diagram.png'))));
+  });
   test('--help works', () => { const r = run(['--help']); assert.equal(r.status, 0); assert.match(r.stdout, /--no-panel/); });
   test('warns when text gets too small', () => assert.match(run(['-', '--still', '-o', 'seven'], `flowchart LR\n${Array.from({ length: 30 }, (_, i) => `N${i}[Box number ${i}]-->N${i + 1}`).join('\n')}`).stdout, /hard to read/));
   test('memory stays bounded on a long diagram', () => {
