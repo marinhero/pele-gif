@@ -33,6 +33,8 @@ Inputs can be `.mmd` files, Markdown files (every ```` ```mermaid ```` block is 
 | `--page landscape` | For a landscape doc, or when a diagram is too wide for portrait. |
 | `--title "..."` | Heading inside the image. Usually leave it out, since a caption in the doc stays editable. |
 | `--speed 1.5` | Faster playback. |
+| `--plays 1` | Play once, then stop on the finished diagram. Any number works, and 0 loops forever (the default). |
+| `--pause 10` | Seconds to hold the finished diagram before the next loop (default 2). |
 | `--panel` | Show the panel (current step, reason, state table) on any diagram that has steps. |
 | `--no-panel` | Hide the panel, which leaves more room for the diagram. |
 | `--still` | PNG only. |
@@ -43,7 +45,7 @@ Inputs can be `.mmd` files, Markdown files (every ```` ```mermaid ```` block is 
 2. Run the script and read its report. It gives the smallest text size at full page width and warns below 7.5pt. Act on that warning, because Docs shrinks images to the page and nobody can zoom a GIF easily. In order of preference: `--no-panel` if the panel isn't needed, shorten labels, use `flowchart TB` instead of `LR`, split into two diagrams, then `--page landscape`.
 3. Open the PNG and look at it before handing over, if you can view images. If `ffmpeg` happens to be installed, `ffmpeg -ss 5 -i x.gif -frames:v 1 mid.png` lets you check a middle frame of an unusual diagram too.
 4. Leave out emoji, because they come out blank or as a box.
-5. Aim for under 30 seconds. A reader can't pause a GIF.
+5. Aim for under 30 seconds. A reader can't pause a GIF. If it will sit beside text people read, suggest `--plays 1` or a longer `--pause`, because constant motion is distracting.
 
 Arrows animate in the order they are written in a flowchart, state, ER or class diagram, so order the lines the way you'd tell the story. Types without arrows between nodes (pie, gantt and so on) get a simple wipe.
 

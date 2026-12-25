@@ -193,7 +193,8 @@ export function scene(code, { page = PAGES.portrait, title: heading = '', panel:
   return { svg, draw, steps, mode, panel, states: [...states.keys()], type: r.mermaidType, warn, w: W * SCALE, h: H * SCALE, minPt: Math.min(16, ...sizes) * k * 0.75 };
 }
 
-export async function encodeGif(s, speed = 1) {
+// plays: how many times to play before resting on the finished diagram, 0 for ever. pause: seconds to hold it each time.
+export async function encodeGif(s, speed = 1, { plays = 0, pause = 2 } = {}) {
   const { w, h } = s, end = s.steps.length, gif = GIFEncoder();
   const pixels = (a, b) => { const p = s.draw(a, b).pixels; return new Uint32Array(p.buffer.slice(p.byteOffset, p.byteOffset + p.byteLength)); };
   // One palette for every frame: the most common colours exactly, the rest approximated.
@@ -204,11 +205,12 @@ export async function encodeGif(s, speed = 1) {
   const palette = ranked.slice(0, 96).map(rgb); if (rest.length) palette.push(...quantize(new Uint8Array(Uint32Array.from(rest).buffer), 128).map(c => c.slice(0, 3)));
   const clear = palette.length; palette.push([0, 0, 0]);
   const cache = new Map(), nearest = c => { let i = cache.get(c); if (i === undefined) { const [r, g, b] = rgb(c); let best = Infinity; for (let j = 0; j < clear; j++) { const q = palette[j], d = (q[0] - r) ** 2 + (q[1] - g) ** 2 + (q[2] - b) ** 2; if (d < best) { best = d; i = j; } } cache.set(c, i); } return i; };
+  const repeat = plays === 0 ? 0 : plays === 1 ? -1 : plays - 1; // the file stores repeats after the first play; -1 leaves the field out, which means once
   let prev, n = 0, total = 0;
   const add = async (a, b, secs) => {
     const cur = pixels(a, b), idx = new Uint8Array(cur.length); let last = -1, li = 0;
     for (let i = 0; i < cur.length; i++) { const c = cur[i]; if (prev && prev[i] === c) idx[i] = clear; else { if (c !== last) { last = c; li = nearest(c); } idx[i] = li; } } // unchanged pixels stay transparent, which keeps files small
-    gif.writeFrame(idx, w, h, { palette: prev ? undefined : palette, delay: Math.max(20, Math.round(secs * 100) * 10), repeat: 0, transparent: !!prev, transparentIndex: clear, dispose: 1 });
+    gif.writeFrame(idx, w, h, { palette: prev ? undefined : palette, delay: Math.max(20, Math.round(secs * 100) * 10), repeat, transparent: !!prev, transparentIndex: clear, dispose: 1 });
     prev = cur; n++; total += secs; if (n % 4 === 0) await release();
   };
   // The finished diagram comes first: anything that keeps only one frame (print, PDF) still shows all of it.
@@ -217,7 +219,7 @@ export async function encodeGif(s, speed = 1) {
     const wipe = s.mode === 'wipe', k = wipe ? 1 : Math.max(4, Math.round(9 * (q.takes || 1) / speed));
     for (let j = 1; j <= k; j++) await add(i, j / k, j < k || wipe ? 0.08 : (q.why ? 1.1 : 0.45) / speed);
   }
-  await add(end, 1, 2); gif.finish();
+  await add(end, 1, pause); gif.finish();
   return { bytes: gif.bytes(), n, total };
 }
 

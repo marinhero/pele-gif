@@ -69,6 +69,8 @@ In Google Docs, use **Insert > Image > Upload from computer**.
 | `--page landscape` | Size for a landscape page. Default: `portrait`. |
 | `--title "..."` | Add a heading to the image. |
 | `--speed 1.5` | Playback speed. Default: `1`. |
+| `--plays N` | Play N times, then stop on the finished diagram. Default: `0`, which loops forever. |
+| `--pause SECONDS` | How long to hold the finished diagram before the next loop. Default: `2`. |
 | `--panel` | Always show the [panel](#panel). |
 | `--no-panel` | Never show the panel. |
 | `--still` | Write only the PNG. |

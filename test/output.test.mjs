@@ -25,12 +25,15 @@ describe('GIF', () => {
     const t = async (code, v) => (await encodeGif(scene(code), v)).total, code = 'sequenceDiagram\nA->>B: hi\n', base = await t(code);
     assert.ok(await t(code, 2) < base); assert.ok(await t(`${code}%% takes 3\n`) > base);
   });
+  for (const [plays, stored] of [[0, 0], [1, null], [2, 1], [5, 4]]) test(`plays ${plays || 'for ever'} is stored correctly`, async () => { const q = scene('flowchart LR\nA-->B'), r = readGif(Buffer.from((await encodeGif(q, 1, { plays })).bytes)); assert.equal(r.loop, stored); assert.ok(difference(r.frames.at(-1).pixels, q.draw(q.steps.length, 1).pixels, 3, 4) < .001); });
+  test('pause sets the last delay and nothing else', async () => { const q = scene('flowchart LR\nA-->B'), d = async pause => readGif(Buffer.from((await encodeGif(q, 1, { pause })).bytes)).frames.map(f => f.delay), a = await d(2), b = await d(30); assert.equal(b.at(-1), 30000); assert.deepEqual(a.slice(0, -1), b.slice(0, -1)); });
   test('a higher speed uses fewer frames for movement', async () => { const s = scene('sequenceDiagram\nA->>B: hi'); assert.ok((await encodeGif(s, 2)).n < (await encodeGif(s, 1)).n); });
   test('the same source always gives the same file', async () => { const code = 'flowchart LR\nA-->B', [a, b] = [await encodeGif(scene(code)), await encodeGif(scene(code))]; assert.ok(Buffer.from(a.bytes).equals(Buffer.from(b.bytes))); });
 });
 
 describe('command line', () => {
   test('writes a GIF and a PNG, and reports on them', () => { const r = run([put('a.mmd', 'flowchart LR\nA-->B'), '-o', 'one']); assert.equal(r.status, 0, r.all); assert.deepEqual(list('one'), ['a.gif', 'a.png']); assert.match(r.stdout, /flowchart.*1248x\d+, \d+ frames, .*MB, smallest text [\d.]+pt/); assert.equal(fs.readFileSync(out('one/a.png')).toString('latin1', 1, 4), 'PNG'); });
+  test('--plays and --pause reach the file', () => { const r = run([put('p.mmd', 'flowchart LR\nA-->B'), '-o', 'plays', '--plays', '1', '--pause', '7']); assert.match(r.stdout, /plays once/); const g = readGif(fs.readFileSync(out('plays/p.gif'))); assert.equal(g.loop, null); assert.equal(g.frames.at(-1).delay, 7000); });
   test('--still writes only the PNG', () => { run([put('b.mmd', 'flowchart LR\nA-->B'), '-o', 'two', '--still']); assert.deepEqual(list('two'), ['b.png']); });
   test('reads stdin', () => { assert.equal(run(['-', '--still', '-o', 'three'], 'flowchart LR\nA-->B').status, 0); assert.deepEqual(list('three'), ['diagram.png']); });
   test('Markdown gives one file per diagram, and equal names do not collide', () => { fs.mkdirSync(out('sub'), { recursive: true }); const md = '```mermaid\nflowchart LR\nA-->B\n```\n```mermaid\npie\n"a" : 1\n```\n'; run([put('d.md', md), put('sub/d.md', md), '--still', '-o', 'four']); assert.deepEqual(list('four'), ['d-1-2.png', 'd-1.png', 'd-2-2.png', 'd-2.png']); });
@@ -41,7 +44,7 @@ describe('command line', () => {
   test('one bad diagram does not stop the others', () => { const r = run([put('bad.mmd', 'flowchart LR\n A --> \n'), 'missing.mmd', put('ok.mmd', 'flowchart LR\nA-->B'), '--still', '-o', 'six']); assert.equal(r.status, 1); assert.match(r.stderr, /bad: .*line 2/i); assert.match(r.stderr, /missing\.mmd: file not found/); assert.ok(!/at .*\.mjs:\d+/.test(r.stderr)); assert.deepEqual(list('six'), ['ok.png']); });
   test('a missing file alone is an error, and creates no folder', () => { const r = run(['missing.mmd', '-o', 'none']); assert.equal(r.status, 1); assert.ok(!fs.existsSync(out('none'))); });
   test('Markdown without diagrams is an error', () => { const r = run([put('none.md', '# hi')]); assert.equal(r.status, 1); assert.match(r.stderr, /no mermaid blocks/); });
-  for (const args of [[], ['x.mmd', '--page', 'a4'], ['x.mmd', '--page', 'constructor'], ['x.mmd', '--speed', '0'], ['x.mmd', '--speed', 'fast'], ['x.mmd', '--nope'], ['x.mmd', '--panel', '--no-panel']]) test(`rejects: ${args.join(' ') || 'no arguments'}`, () => { const r = run(args); assert.equal(r.status, 2, r.all); assert.ok(!/at .*:\d+:\d+/.test(r.stderr)); });
+  for (const args of [[], ['x.mmd', '--page', 'a4'], ['x.mmd', '--page', 'constructor'], ['x.mmd', '--speed', '0'], ['x.mmd', '--speed', 'fast'], ['x.mmd', '--plays', '1.5'], ['x.mmd', '--plays=-1'], ['x.mmd', '--plays', ''], ['x.mmd', '--pause', '0'], ['x.mmd', '--pause', '9999'], ['x.mmd', '--nope'], ['x.mmd', '--panel', '--no-panel']]) test(`rejects: ${args.join(' ') || 'no arguments'}`, () => { const r = run(args); assert.equal(r.status, 2, r.all); assert.ok(!/at .*:\d+:\d+/.test(r.stderr)); });
   test('--help works', () => { const r = run(['--help']); assert.equal(r.status, 0); assert.match(r.stdout, /--no-panel/); });
   test('warns when text gets too small', () => assert.match(run(['-', '--still', '-o', 'seven'], `flowchart LR\n${Array.from({ length: 30 }, (_, i) => `N${i}[Box number ${i}]-->N${i + 1}`).join('\n')}`).stdout, /hard to read/));
   test('memory stays bounded on a long diagram', () => {
