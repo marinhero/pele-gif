@@ -14,7 +14,7 @@ const out = name => path.join(dir, name), list = d => fs.readdirSync(out(d)).sor
 describe('GIF', () => {
   let s, g, gif;
   before(async () => { s = scene('sequenceDiagram\nA->>B: hi\n%% set x = 1\n%% why Because.\nB-->>A: yo'); g = await encodeGif(s); gif = readGif(Buffer.from(g.bytes)); });
-  test('is complete, has the right size and loops forever', () => { assert.deepEqual([gif.w, gif.h, gif.loop, gif.trailing], [s.w, s.h, 0, 0]); assert.equal(gif.frames.length, g.n); });
+  test('is complete, has the right size and plays once', () => { assert.deepEqual([gif.w, gif.h, gif.loop, gif.trailing], [s.w, s.h, null, 0]); assert.equal(gif.frames.length, g.n); });
   test('starts and ends on the finished diagram', () => { const done = s.draw(s.steps.length, 1).pixels; for (const f of [gif.frames[0], gif.frames.at(-1)]) assert.ok(difference(f.pixels, done, 3, 4) < .001); });
   test('every step ends on the frame it should', () => { const per = (g.n - 2) / 2; for (const i of [0, 1]) assert.ok(difference(gif.frames[(i + 1) * per].pixels, s.draw(i, 1).pixels, 3, 4) < .001, `step ${i}`); });
   test('the background is pure white', () => assert.deepEqual([...gif.frames[0].pixels.subarray(0, 3)], [255, 255, 255]));
@@ -34,7 +34,8 @@ describe('GIF', () => {
 
 describe('command line', () => {
   test('writes a GIF and a PNG, and reports on them', () => { const r = run([put('a.mmd', 'flowchart LR\nA-->B'), '-o', 'one']); assert.equal(r.status, 0, r.all); assert.deepEqual(list('one'), ['a.gif', 'a.png']); assert.match(r.stdout, /flowchart.*1248x\d+, \d+ frames, .*MB, smallest text [\d.]+pt/); assert.equal(fs.readFileSync(out('one/a.png')).toString('latin1', 1, 4), 'PNG'); });
-  test('--plays and --pause reach the file', () => { const r = run([put('p.mmd', 'flowchart LR\nA-->B'), '-o', 'plays', '--plays', '1', '--pause', '7']); assert.match(r.stdout, /plays once/); const g = readGif(fs.readFileSync(out('plays/p.gif'))); assert.equal(g.loop, null); assert.equal(g.frames.at(-1).delay, 7000); });
+  test('--plays and --pause reach the file', () => { const r = run([put('p.mmd', 'flowchart LR\nA-->B'), '-o', 'plays', '--plays', '0', '--pause', '7']); assert.match(r.stdout, /loops/); assert.ok(!/WARN/.test(r.stdout)); const g = readGif(fs.readFileSync(out('plays/p.gif'))); assert.equal(g.loop, 0); assert.equal(g.frames.at(-1).delay, 7000); });
+  test('plays once by default, and says when --pause is pointless', () => { const f = put('q.mmd', 'flowchart LR\nA-->B'), r = run([f, '-o', 'once']); assert.match(r.stdout, /plays once/); assert.equal(readGif(fs.readFileSync(out('once/q.gif'))).loop, null); assert.match(run([f, '-o', 'once', '--pause', '9']).stdout, /--pause has no effect/); });
   test('--still writes only the PNG', () => { run([put('b.mmd', 'flowchart LR\nA-->B'), '-o', 'two', '--still']); assert.deepEqual(list('two'), ['b.png']); });
   test('reads stdin', () => { assert.equal(run(['-', '--still', '-o', 'three'], 'flowchart LR\nA-->B').status, 0); assert.deepEqual(list('three'), ['diagram.png']); });
   test('Markdown gives one file per diagram, and equal names do not collide', () => { fs.mkdirSync(out('sub'), { recursive: true }); const md = '```mermaid\nflowchart LR\nA-->B\n```\n```mermaid\npie\n"a" : 1\n```\n'; run([put('d.md', md), put('sub/d.md', md), '--still', '-o', 'four']); assert.deepEqual(list('four'), ['d-1-2.png', 'd-1.png', 'd-2-2.png', 'd-2.png']); });

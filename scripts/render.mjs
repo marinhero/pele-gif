@@ -9,7 +9,7 @@ const quit = (text, code = 2) => { (code ? console.error : console.log)(text); p
 let o, positionals;
 try {
   ({ values: o, positionals } = parseArgs({ allowPositionals: true, options: {
-    out: { type: 'string', short: 'o', default: '.' }, page: { type: 'string', default: 'portrait' }, title: { type: 'string', default: '' }, speed: { type: 'string', default: '1' }, plays: { type: 'string', default: '0' }, pause: { type: 'string' },
+    out: { type: 'string', short: 'o', default: '.' }, page: { type: 'string', default: 'portrait' }, title: { type: 'string', default: '' }, speed: { type: 'string', default: '1' }, plays: { type: 'string', default: '1' }, pause: { type: 'string' },
     still: { type: 'boolean' }, panel: { type: 'boolean' }, 'no-panel': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } }));
 } catch (e) { quit(`${e.message}\n${USAGE}`); }
 if (o.help) quit(USAGE, 0);
@@ -38,5 +38,6 @@ for (const { code, name } of jobs) try {
   for (const w of s.warn) console.log(`  WARN: ${w}`);
   if (mb >= 50 || s.w * s.h >= 25e6) { console.log('  FAIL: over the Google Docs limit (50 MB, 25 megapixels)'); process.exitCode = 1; }
   if (s.minPt < 7.5) console.log('  WARN: text will be hard to read in the doc. Try --page landscape, --no-panel, a top-down layout, shorter labels, or split the diagram.');
+  if (g && pause !== undefined && plays === 1) console.log('  WARN: --pause has no effect on a GIF that plays once. Add --plays 0 to loop.');
   if (g?.total - g?.pause > 40) console.log('  WARN: long loop. Readers cannot pause a GIF, so consider --speed 1.5 or splitting it.');
 } catch (e) { console.error(`${name}: ${e.message.split('\n').slice(0, 6).join('\n')}`); process.exitCode = 1; }

@@ -69,8 +69,8 @@ In Google Docs, use **Insert > Image > Upload from computer**.
 | `--page landscape` | Size for a landscape page. Default: `portrait`. |
 | `--title "..."` | Add a heading to the image. |
 | `--speed 1.5` | Playback speed. Default: `1`. |
-| `--plays N` | Play N times, then stop on the finished diagram. Default: `0`, which loops forever. |
-| `--pause SECONDS` | How long to hold the finished diagram before the next loop. Default: `2`, or `4` with a `%% final` note. |
+| `--plays N` | Play N times, then stop on the finished diagram. Default: `1`. Use `0` to loop forever. |
+| `--pause SECONDS` | How long to hold the finished diagram before the next loop, when N isn't 1. Default: `2`, or `4` with a `%% final` note. |
 | `--panel` | Always show the [panel](#panel). |
 | `--no-panel` | Never show the panel. |
 | `--still` | Write only the PNG. |
@@ -128,6 +128,7 @@ This works in every diagram type that has steps, including flowcharts.
 
 - Sequence, flowchart, state, ER and class diagrams animate step by step. Other types, such as pie charts, are revealed with a wipe.
 - Arrows animate in the order they appear in the source.
+- In Google Docs and Chrome, a GIF starts playing when it first scrolls into view.
 - The first frame is the finished diagram, for exports that keep only one frame.
 - The script warns when text would be smaller than 7.5pt on the page or when the GIF is longer than 40 seconds.
 - The script reports an error if the image is over the [limits Google documents](https://developers.google.com/workspace/docs/api/reference/rest/v1/documents/request) for Docs: 50 MB and 25 megapixels.

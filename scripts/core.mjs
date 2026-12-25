@@ -211,7 +211,7 @@ export function scene(code, { page = PAGES.portrait, title: heading = '', panel:
 }
 
 // plays: how many times to play before resting on the finished diagram, 0 for ever. pause: seconds to hold it each time.
-export async function encodeGif(s, speed = 1, { plays = 0, pause = s.final && s.panel ? 4 : 2 } = {}) {
+export async function encodeGif(s, speed = 1, { plays = 1, pause = s.final && s.panel ? 4 : 2 } = {}) {
   const { w, h } = s, end = s.steps.length, gif = GIFEncoder();
   const pixels = (a, b) => { const p = s.draw(a, b).pixels; return new Uint32Array(p.buffer.slice(p.byteOffset, p.byteOffset + p.byteLength)); };
   // One palette for every frame: the most common colours exactly, the rest approximated.
