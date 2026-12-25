@@ -70,7 +70,7 @@ In Google Docs, use **Insert > Image > Upload from computer**.
 | `--title "..."` | Add a heading to the image. |
 | `--speed 1.5` | Playback speed. Default: `1`. |
 | `--plays N` | Play N times, then stop on the finished diagram. Default: `0`, which loops forever. |
-| `--pause SECONDS` | How long to hold the finished diagram before the next loop. Default: `2`. |
+| `--pause SECONDS` | How long to hold the finished diagram before the next loop. Default: `2`, or `4` with a `%% final` note. |
 | `--panel` | Always show the [panel](#panel). |
 | `--no-panel` | Never show the panel. |
 | `--still` | Write only the PNG. |
@@ -90,11 +90,11 @@ Sequence diagram with `alt`, `loop`, activations and a note, from [`mixed.md`](e
 
 An optional panel below the diagram shows the current step, the reason for it, and a table of state values.
 
-- By default, it appears only when a sequence diagram contains `%%` notes like the ones below.
+- By default, it appears only when the diagram contains `%%` notes like the ones below.
 - `--panel` shows it for any diagram that has steps. Without notes, it lists only the current step.
 - `--no-panel` hides it, which leaves more room for large diagrams.
 
-Notes are written as Mermaid comments, which other renderers ignore. Each one applies to the message or note above it. They work in sequence diagrams only.
+Notes are written as Mermaid comments, which other renderers ignore. Each one applies to the message or note above it.
 
 ```
 App->>Pay: Charge card
@@ -109,6 +109,20 @@ Pay-->>App: Approved
 | `%% why TEXT` | Show a reason during this step. |
 | `%% set NAME = VALUE` | Set a state value. All values are listed from the start, with `-` until they are set. |
 | `%% takes N` | Multiply the step's duration by N. |
+
+`why`, `set` and `takes` work in sequence diagrams only.
+
+### Final state
+
+The finished diagram normally repeats the last step in the panel. Use `%% final` to show something else. `why` and `set` lines after it apply to the finished diagram, not to the last message.
+
+```
+%% final Order complete
+%% why Paid, made and handed over.
+%% set order = collected
+```
+
+This works in every diagram type that has steps, including flowcharts.
 
 ## Notes
 

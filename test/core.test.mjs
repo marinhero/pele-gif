@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { PAGES, extract, flatten, readNotes, scene } from '../scripts/core.mjs';
+import { PAGES, extract, flatten, readFinal, readNotes, scene } from '../scripts/core.mjs';
 
 const NOTES = `sequenceDiagram
 participant A as App
@@ -91,8 +91,20 @@ describe('panel', () => {
     const s = scene(`sequenceDiagram\nA->>B: x\n%% set ${'name '.repeat(20)} = ${'value '.repeat(20)}\n%% why ${'word '.repeat(200)}\nB->>A: y\n%% set tag = <b>&"x"\n`), svg = s.svg(0, 1);
     assert.ok(at(s, 0).filter(w => w.endsWith('…')).length >= 3); assert.ok(at(s, 2).includes('<b>&"x"')); assert.ok(!svg.includes('<b>')); assert.doesNotThrow(() => s.draw(2, 1));
   });
-  test('says so when a diagram has no steps to list', () => { const s = scene('pie\n"a" : 1', { panel: true }); assert.equal(s.panel, false); assert.match(s.warn.join(), /no effect/); });
+  test('says so when a diagram has no steps to list', () => { const s = scene('pie\n"a" : 1', { panel: true }); assert.equal(s.panel, false); assert.match(s.warn.join(), /no panel/); });
   test('notes inside blocks still line up', () => { const s = scene('sequenceDiagram\nA->>B: one\nalt x\nB->>C: two\n%% set k = 2\nelse y\nNote over A: three\n%% set k = 3\nend'); assert.deepEqual(s.warn, []); assert.deepEqual(s.steps.map(q => q.set), [[], [['k', '2']], [['k', '3']]]); });
+});
+
+describe('final state', () => {
+  const at = (s, i, p = 1) => words(s.svg(i, p)), FINAL = NOTES + '%% final All done\n%% why Nothing left to do.\n%% set row = archived\n%% set extra = 1\n';
+  test('has its own heading, reason and values', () => { const s = scene(FINAL), w = at(s, 2); for (const x of ['All done', 'Nothing left to do.', 'archived']) assert.ok(w.includes(x), x); assert.ok(!w.includes('Database to App: ok')); assert.deepEqual(w.slice(-6), ['row', 'archived', 'app sees', 'done', 'extra', '1']); });
+  test('does not leak into the last step', () => { const s = scene(FINAL), w = at(s, 1); assert.ok(w.includes('Database to App: ok') && w.includes('saved')); assert.ok(!w.some(x => /All done|Nothing left|archived/.test(x))); assert.deepEqual(readNotes(FINAL), readNotes(NOTES)); });
+  test('highlights only the values it changes', () => { const svg = scene(FINAL + '%% set app sees = done\n').svg(2, 1), color = v => svg.match(new RegExp(`fill="(#\\w+)"[^>]*>${v}</text>`))[1]; assert.equal(color('archived'), '#1a73e8'); assert.equal(color('done'), '#202124'); });
+  test('without it the last step stays', () => { assert.equal(readFinal(NOTES), null); assert.ok(at(scene(NOTES), 2).includes('Database to App: ok')); });
+  test('works in flowcharts and state diagrams, and turns the panel on', () => { for (const c of ['flowchart TB\nA-->B', 'stateDiagram-v2\n[*] --> A']) { const s = scene(`${c}\n%% final Shipped\n%% set version = 2`); assert.equal(s.panel, true); assert.ok(at(s, s.steps.length).includes('Shipped')); assert.ok(!at(s, s.steps.length - 1).includes('Shipped')); assert.deepEqual(at(s, 0).slice(-2), ['version', '-']); assert.equal(at(s, s.steps.length).at(-1), '2'); } });
+  test('a heading is optional, and --no-panel still wins', () => { assert.equal(readFinal('A->>B: x\n%% final').title, 'Final state'); assert.equal(scene(FINAL, { panel: false }).panel, false); });
+  test('messages after it get their own notes again', () => assert.deepEqual(readNotes('A->>B: x\n%% final Done\n%% why f\nB->>A: y\n%% why g').map(n => n.why), [undefined, 'g']));
+  test('says so when there are no steps', () => assert.match(scene('pie\n"a" : 1\n%% final Done').warn.join(), /no panel/));
 });
 
 describe('page fit', () => {

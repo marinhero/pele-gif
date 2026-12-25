@@ -34,7 +34,7 @@ Inputs can be `.mmd` files, Markdown files (every ```` ```mermaid ```` block is 
 | `--title "..."` | Heading inside the image. Usually leave it out, since a caption in the doc stays editable. |
 | `--speed 1.5` | Faster playback. |
 | `--plays 1` | Play once, then stop on the finished diagram. Any number works, and 0 loops forever (the default). |
-| `--pause 10` | Seconds to hold the finished diagram before the next loop (default 2). |
+| `--pause 10` | Seconds to hold the finished diagram before the next loop (default 2, or 4 with a `%% final` note). |
 | `--panel` | Show the panel (current step, reason, state table) on any diagram that has steps. |
 | `--no-panel` | Hide the panel, which leaves more room for the diagram. |
 | `--still` | PNG only. |
@@ -51,9 +51,9 @@ Arrows animate in the order they are written in a flowchart, state, ER or class 
 
 ## Panel: step, reason and state
 
-By default the panel appears only when a sequence diagram has the notes below. Add them when the point is how state changes, and leave them out otherwise, because the panel takes space from the diagram.
+By default the panel appears only when the diagram has the notes below. Add them when the point is how state changes, and leave them out otherwise, because the panel takes space from the diagram.
 
-The notes work in sequence diagrams only. They are ordinary Mermaid comments, so the source still works everywhere else. Each applies to the message or note above it:
+These work in sequence diagrams only. They are ordinary Mermaid comments, so the source still works everywhere else. Each applies to the message or note above it:
 
 ```
 API->>DB: insert sync
@@ -63,6 +63,14 @@ API->>DB: insert sync
 ```
 
 `why` gives the reason for the step, `set` updates a value in the state table, and `takes` slows that step.
+
+The finished diagram, which is also the PNG and the frame a GIF stops on, repeats the last step unless you add a final note. Use it to state the outcome. It works in every diagram type that has steps, and `why` and `set` lines after it apply to the finished diagram:
+
+```
+%% final Order complete
+%% why Paid, made and handed over.
+%% set order = collected
+```
 
 ## Putting it in the doc
 

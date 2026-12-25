@@ -9,16 +9,16 @@ const quit = (text, code = 2) => { (code ? console.error : console.log)(text); p
 let o, positionals;
 try {
   ({ values: o, positionals } = parseArgs({ allowPositionals: true, options: {
-    out: { type: 'string', short: 'o', default: '.' }, page: { type: 'string', default: 'portrait' }, title: { type: 'string', default: '' }, speed: { type: 'string', default: '1' }, plays: { type: 'string', default: '0' }, pause: { type: 'string', default: '2' },
+    out: { type: 'string', short: 'o', default: '.' }, page: { type: 'string', default: 'portrait' }, title: { type: 'string', default: '' }, speed: { type: 'string', default: '1' }, plays: { type: 'string', default: '0' }, pause: { type: 'string' },
     still: { type: 'boolean' }, panel: { type: 'boolean' }, 'no-panel': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } }));
 } catch (e) { quit(`${e.message}\n${USAGE}`); }
 if (o.help) quit(USAGE, 0);
 if (!positionals.length) quit(USAGE);
-const page = Object.hasOwn(PAGES, o.page) && PAGES[o.page], speed = +o.speed, plays = o.plays.trim() ? +o.plays : NaN, pause = o.pause.trim() ? +o.pause : NaN;
+const page = Object.hasOwn(PAGES, o.page) && PAGES[o.page], speed = +o.speed, plays = o.plays.trim() ? +o.plays : NaN, pause = o.pause === undefined ? undefined : o.pause.trim() ? +o.pause : NaN;
 if (!page) quit('--page must be portrait or landscape');
 if (!(speed > 0 && speed <= 20)) quit('--speed must be a number above 0, up to 20');
 if (!(Number.isInteger(plays) && plays >= 0 && plays <= 1000)) quit('--plays must be a whole number from 0 (for ever) to 1000');
-if (!(pause >= 0.1 && pause <= 600)) quit('--pause must be a number of seconds from 0.1 to 600');
+if (pause !== undefined && !(pause >= 0.1 && pause <= 600)) quit('--pause must be a number of seconds from 0.1 to 600');
 if (o.panel && o['no-panel']) quit('Use --panel or --no-panel, not both');
 
 const jobs = [], used = new Set();
@@ -38,5 +38,5 @@ for (const { code, name } of jobs) try {
   for (const w of s.warn) console.log(`  WARN: ${w}`);
   if (mb >= 50 || s.w * s.h >= 25e6) { console.log('  FAIL: over the Google Docs limit (50 MB, 25 megapixels)'); process.exitCode = 1; }
   if (s.minPt < 7.5) console.log('  WARN: text will be hard to read in the doc. Try --page landscape, --no-panel, a top-down layout, shorter labels, or split the diagram.');
-  if (g?.total - pause > 40) console.log('  WARN: long loop. Readers cannot pause a GIF, so consider --speed 1.5 or splitting it.');
+  if (g?.total - g?.pause > 40) console.log('  WARN: long loop. Readers cannot pause a GIF, so consider --speed 1.5 or splitting it.');
 } catch (e) { console.error(`${name}: ${e.message.split('\n').slice(0, 6).join('\n')}`); process.exitCode = 1; }

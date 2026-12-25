@@ -27,6 +27,7 @@ describe('GIF', () => {
   });
   for (const [plays, stored] of [[0, 0], [1, null], [2, 1], [5, 4]]) test(`plays ${plays || 'for ever'} is stored correctly`, async () => { const q = scene('flowchart LR\nA-->B'), r = readGif(Buffer.from((await encodeGif(q, 1, { plays })).bytes)); assert.equal(r.loop, stored); assert.ok(difference(r.frames.at(-1).pixels, q.draw(q.steps.length, 1).pixels, 3, 4) < .001); });
   test('pause sets the last delay and nothing else', async () => { const q = scene('flowchart LR\nA-->B'), d = async pause => readGif(Buffer.from((await encodeGif(q, 1, { pause })).bytes)).frames.map(f => f.delay), a = await d(2), b = await d(30); assert.equal(b.at(-1), 30000); assert.deepEqual(a.slice(0, -1), b.slice(0, -1)); });
+  test('a final note gives readers longer by default', async () => { const last = async (c, opt) => readGif(Buffer.from((await encodeGif(scene(c), 1, opt)).bytes)).frames.at(-1).delay, c = 'flowchart LR\nA-->B\n'; assert.equal(await last(c), 2000); assert.equal(await last(c + '%% final Done'), 4000); assert.equal(await last(c + '%% final Done', { pause: 1 }), 1000); });
   test('a higher speed uses fewer frames for movement', async () => { const s = scene('sequenceDiagram\nA->>B: hi'); assert.ok((await encodeGif(s, 2)).n < (await encodeGif(s, 1)).n); });
   test('the same source always gives the same file', async () => { const code = 'flowchart LR\nA-->B', [a, b] = [await encodeGif(scene(code)), await encodeGif(scene(code))]; assert.ok(Buffer.from(a.bytes).equals(Buffer.from(b.bytes))); });
 });

@@ -60,9 +60,11 @@ const gap = (b, x, y) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[
 
 // Notes that only this tool reads: %% why, %% set name = value, %% takes n (sequence diagrams).
 export function readNotes(code) {
-  const list = [];
+  const list = []; let final = false; // notes after %% final belong to the finished diagram
   for (const raw of code.split('\n')) {
-    const l = raw.trim(), x = l.match(/^%%\s*(why|set|takes)\s+(.+)$/), e = list.at(-1);
+    const l = raw.trim(); if (/^%%\s*final\b/.test(l)) { final = true; continue; } if (final && /^%%\s*(why|set|takes)\b/.test(l)) continue;
+    if (l && !l.startsWith('%%')) final = false;
+    const x = l.match(/^%%\s*(why|set|takes)\s+(.+)$/), e = list.at(-1);
     if (x && e) {
       e.used = true;
       if (x[1] === 'why') e.why = x[2];
@@ -71,6 +73,19 @@ export function readNotes(code) {
     } else if (/^note\s/i.test(l) || (!l.startsWith('%%') && /^[^:]*?(<<)?--?(>>?|[x)])[^:]*:/.test(l))) list.push({ set: [] });
   }
   return list;
+}
+
+// What the finished diagram says, in any diagram with steps: %% final HEADING, then optional why and set lines.
+export function readFinal(code) {
+  let out = null, open = false;
+  for (const raw of code.split('\n')) {
+    const l = raw.trim(), f = l.match(/^%%\s*final\b\s*(.*)$/), x = l.match(/^%%\s*(why|set)\s+(.+)$/);
+    if (f) { out = { title: f[1] || 'Final state', set: [] }; open = true; }
+    else if (l && !l.startsWith('%%')) open = false;
+    else if (open && x?.[1] === 'why') out.why = x[2];
+    else if (open && x) { const q = x[2].match(/^(.+?)\s*=\s*(.+)$/); if (q) out.set.push([q[1], q[2]]); }
+  }
+  return out;
 }
 
 function layout(code, page) {
@@ -142,15 +157,16 @@ export function scene(code, { page = PAGES.portrait, title: heading = '', panel:
   const text = (t, x, y, size, color, more = '') => `<text x="${x}" y="${y}" font-family="Arimo" font-size="${size}" fill="${color}" ${more}>${esc(t)}</text>`;
 
   // The panel: current step and reason on the left, every state value on the right.
-  const panel = mode !== 'wipe' && wanted !== false && (wanted || steps.some(s => s.why || s.set?.length));
-  if (wanted && mode === 'wipe') warn.push('this diagram type has no steps, so --panel has no effect.');
+  const final = readFinal(code), said = final ? [...steps, final] : steps;
+  const panel = mode !== 'wipe' && wanted !== false && (wanted || !!final || steps.some(s => s.why || s.set?.length));
+  if ((wanted || final) && mode === 'wipe') warn.push('this diagram type has no steps, so it has no panel. --panel and %% final have no effect.');
   const W = page.w, head = heading ? wrap(heading, 18, W - 2 * PAD, 2, true) : [];
-  const top = PAD + (head.length ? head.length * 23 + 8 : 0), states = new Map(); steps.forEach(s => s.set?.forEach(([n, v]) => states.set(n, [...(states.get(n) || []), v])));
+  const top = PAD + (head.length ? head.length * 23 + 8 : 0), states = new Map(); said.forEach(s => s.set?.forEach(([n, v]) => states.set(n, [...(states.get(n) || []), v])));
   const clip = (t, size, max, bold) => { if (width(t, size, bold) <= max + .5) return t; while (t && width(`${t}…`, size, bold) > max) t = t.slice(0, -1); return `${t.trimEnd()}…`; };
   const cols = [Math.min(W * .22, Math.max(0, ...[...states.keys()].map(n => width(n, 14)))), Math.min(W * .22, Math.max(0, ...[...states.values()].flat().map(v => width(v, 14, true))))];
   const table = states.size ? cols[0] + 16 + cols[1] : 0, tx = W - PAD - table, room = W - 2 * PAD - (table ? table + 28 : 0);
-  if (panel) for (const s of steps) { s.head = wrap(s.title || '', 16, room, 2, true); s.body = s.why ? wrap(s.why, 14.5, room, 3) : []; }
-  const foot = panel ? 24 + Math.max(states.size * 21, ...steps.map(s => s.head.length * 21 + s.body.length * 19)) : 0;
+  if (panel) for (const s of said) { s.head = wrap(s.title || '', 16, room, 2, true); s.body = s.why ? wrap(s.why, 14.5, room, 3) : []; }
+  const foot = panel ? 24 + Math.max(states.size * 21, ...said.map(s => s.head.length * 21 + s.body.length * 19)) : 0;
   // Fit to the printed page: never wider or taller than the text area, and never blown up.
   const k = Math.min(1.2, (W - 2 * PAD) / r.width, (page.h - top - foot - PAD) / r.height), H = Math.ceil(top + r.height * k + foot + PAD), base = top + r.height * k;
   const trail = {}, make = (tag, a) => { const e = doc.createElementNS('http://www.w3.org/2000/svg', tag); set(e, a); return e; };
@@ -179,8 +195,9 @@ export function scene(code, { page = PAGES.portrait, title: heading = '', panel:
     });
     let strip = '';
     if (panel) {
-      const s = steps[Math.min(step, steps.length - 1)], y = base + 24, now = new Map();
+      const done = step >= steps.length, s = done && final ? final : steps[Math.min(step, steps.length - 1)], y = base + 24, now = new Map();
       steps.forEach((q, i) => { if (i < step || (i === step && p >= 1)) q.set?.forEach(([n, v]) => now.set(n, [v, i === step])); });
+      if (done) final?.set.forEach(([n, v]) => now.set(n, [v, now.get(n)?.[0] !== v]));
       strip = `<path d="M${PAD},${base + 12}H${W - PAD}" stroke="#dadce0"/>`
         + s.head.map((q, i) => text(q, PAD, y + 14 + i * 21, 16, THEME.fg, 'font-weight="700"')).join('')
         + s.body.map((q, i) => text(q, PAD, y + 14 + s.head.length * 21 + i * 19, 14.5, THEME.muted)).join('')
@@ -190,11 +207,11 @@ export function scene(code, { page = PAGES.portrait, title: heading = '', panel:
   }
   const sizes = all('text').map(t => { for (let e = t; e?.getAttribute; e = e.parentNode) if (e.getAttribute('font-size')) return parseFloat(e.getAttribute('font-size')); return 16; });
   const draw = (step, p) => raster(svg(step, p), system).render();
-  return { svg, draw, steps, mode, panel, states: [...states.keys()], type: r.mermaidType, warn, w: W * SCALE, h: H * SCALE, minPt: Math.min(16, ...sizes) * k * 0.75 };
+  return { svg, draw, steps, mode, panel, final, states: [...states.keys()], type: r.mermaidType, warn, w: W * SCALE, h: H * SCALE, minPt: Math.min(16, ...sizes) * k * 0.75 };
 }
 
 // plays: how many times to play before resting on the finished diagram, 0 for ever. pause: seconds to hold it each time.
-export async function encodeGif(s, speed = 1, { plays = 0, pause = 2 } = {}) {
+export async function encodeGif(s, speed = 1, { plays = 0, pause = s.final && s.panel ? 4 : 2 } = {}) {
   const { w, h } = s, end = s.steps.length, gif = GIFEncoder();
   const pixels = (a, b) => { const p = s.draw(a, b).pixels; return new Uint32Array(p.buffer.slice(p.byteOffset, p.byteOffset + p.byteLength)); };
   // One palette for every frame: the most common colours exactly, the rest approximated.
@@ -220,7 +237,7 @@ export async function encodeGif(s, speed = 1, { plays = 0, pause = 2 } = {}) {
     for (let j = 1; j <= k; j++) await add(i, j / k, j < k || wipe ? 0.08 : (q.why ? 1.1 : 0.45) / speed);
   }
   await add(end, 1, pause); gif.finish();
-  return { bytes: gif.bytes(), n, total };
+  return { bytes: gif.bytes(), n, total, pause };
 }
 
 // One diagram per file, or every ```mermaid block when the text is Markdown.
