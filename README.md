@@ -8,7 +8,7 @@ Diagrams are drawn step by step on a white background, scaled to the page width.
 
 ## Install
 
-Requires [Node.js](https://nodejs.org/en/download) 20 or newer. Tested on macOS, Debian, Ubuntu, Fedora and Alpine. Windows is untested.
+Requires [Node.js](https://nodejs.org/en/download) 20 or newer. Tested on Linux (Debian, Ubuntu, Fedora and Alpine), macOS and Windows.
 
 ### Codex and Pi
 
