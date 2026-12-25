@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mermaid GIF"
+  short_description: "Animate Mermaid diagrams for Google Docs"
+  default_prompt: "Use $mermaid-gif to turn this diagram into an animated GIF."

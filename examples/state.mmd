@@ -1,0 +1,8 @@
+stateDiagram-v2
+  [*] --> Queued
+  Queued --> Running: worker free
+  Running --> Queued: timeout
+  Running --> Done: success
+  Running --> Failed: error
+  Done --> [*]
+  Failed --> [*]

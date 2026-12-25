@@ -1,0 +1,19 @@
+sequenceDiagram
+  actor You
+  participant App as Coffee app
+  participant Pay as Payments
+  participant Bar as Barista
+  You->>App: Order a flat white
+  %% set order = new
+  %% why The app creates the order before any money moves.
+  App->>Pay: Charge card
+  %% takes 1.4
+  Pay-->>App: Approved
+  %% set order = paid
+  %% why Only a paid order reaches the barista.
+  App->>Bar: Make it
+  %% set order = brewing
+  Bar-->>App: Ready
+  %% set order = ready
+  App-->>You: Come and get it
+  %% why The app notifies the customer.

@@ -1,0 +1,36 @@
+{
+  "name": "pele-gif",
+  "version": "1.0.0",
+  "description": "Agent skill: Mermaid diagrams to animated GIFs for Google Docs",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "pele-gif": "scripts/render.mjs"
+  },
+  "keywords": [
+    "agent-skill",
+    "pi-package",
+    "mermaid",
+    "gif"
+  ],
+  "pi": {
+    "skills": [
+      "./SKILL.md"
+    ]
+  },
+  "dependencies": {
+    "@expo-google-fonts/arimo": "0.4.3",
+    "@resvg/resvg-js": "2.6.2",
+    "gifenc": "1.0.3",
+    "linkedom": "0.18.15",
+    "pele": "1.13.0",
+    "svg-path-properties": "2.2.1"
+  },
+  "overrides": {
+    "domutils": "4.1.2"
+  }
+}

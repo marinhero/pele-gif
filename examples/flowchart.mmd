@@ -1,0 +1,8 @@
+flowchart TB
+  A[Open pull request] --> B{Tests pass?}
+  B -->|no| C[Fix it]
+  C -.-> B
+  B -->|yes| D[Review]
+  D --> E{Approved?}
+  E -->|changes| C
+  E -->|yes| F([Ship it])
